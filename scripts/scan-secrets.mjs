@@ -305,24 +305,33 @@ function historyPaths(root, findings) {
 function scanHistory(root) {
   const findings = []
   const paths = historyPaths(root, findings)
-  const log = git(root, ['log', '--all', '-p', '--unified=0', '--no-color', '--format=commit %H'])
+  // --diff-merges=first-parent 让合并提交也与第一父提交比较；默认 git log -p 不给合并提交补丁，
+  // 只出现在冲突解决/evil merge 里的凭证会被漏掉。
+  const log = git(root, ['log', '--all', '-p', '--unified=0', '--no-color', '--diff-merges=first-parent', '--format=commit %H'])
   let scanned = 0
   let commit = ''
   let currentPath = ''
+  let inHunk = false
   for (const line of log.split(/\r?\n/)) {
     if (line.startsWith('commit ')) {
       commit = line.slice(7, 15)
+      inHunk = false
       continue
     }
     // 仅用于“新增行”报告的路径标签；文件名检查不依赖这里（见 historyPaths）。
-    if (line.startsWith('diff --git ')) {
+    if (line.startsWith('diff --git ') || line.startsWith('diff --cc ') || line.startsWith('diff --combined ')) {
       const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line)
       currentPath = match === null ? '' : match[2]
+      inHunk = false
       continue
     }
-    // 新增行：跳过 +++ 文件头与二进制说明。
-    if (!line.startsWith('+') || line.startsWith('+++')) continue
-    if (line.startsWith('Binary files')) continue
+    // +++/--- 是块外的文件头；进入 @@ 块之后，带一个 '+' 前缀的才是真实新增行。
+    // 新增行本身即使以 "++" 开头，也会在 diff 里显示成 "+++"，不能按前缀直接跳过。
+    if (line.startsWith('@@ ')) {
+      inHunk = true
+      continue
+    }
+    if (!inHunk || !line.startsWith('+')) continue
     scanned += 1
     const fileLabel = currentPath || '(未知文件)'
     for (const hit of scanLine(line.slice(1))) {

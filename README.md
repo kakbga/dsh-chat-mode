@@ -143,6 +143,8 @@ git push origin v0.1.0-beta.3
 ```powershell
 node scripts/test-login.mjs              # 登录自动保存 / 恢复回归，只使用内存假凭据
 node scripts/test-link-open.mjs          # 聊天网页新窗口链接 → DSH 外链桥 → 系统默认浏览器
+node scripts/test-bring-cancel.mjs       # 「带入工作」取消与迟到异步结果回归
+node scripts/test-secret-scan.mjs        # secret 历史扫描的 ++ 新增行与合并提交回归
 node scripts/test-mode-color.mjs         # 滑块默认蓝、纯色切换、文字对比与偏好持久化回归
 node scripts/test-slider-color-ui.mjs    # 设置页首配色卡片布局与点击即时生效回归
 node scripts/scan-secrets.mjs            # 默认：扫描 git 跟踪文件在工作区里的内容

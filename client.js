@@ -413,6 +413,14 @@ window.__ModuleLoader__.load({
     let maskTimer = null; // 加载遮罩兜底定时器（8 秒）
     let toastTimer = null; // 「带入工作」简短提示的自动清除定时器
     let stopOpenRequested = null; // 取消当前租约的 DSH 外链请求订阅
+    // webview 生命周期代次：releaseWebview 后旧 acquire / 旧页面事件都不能再改当前状态。
+    let webviewGeneration = 0;
+    // 登录恢复代次：清除登录、卸载 webview 或开始新一次尝试后，旧异步结果直接作废。
+    let restoreGeneration = 0;
+    // 「带入工作」确认后的延迟填入与剪贴板读取都需要可取消，避免取消后仍写入或覆盖新编辑。
+    let bringSubmitGeneration = 0;
+    let bringSubmitTimer = null;
+    let clipboardReadGeneration = 0;
 
     // ------------------------------------------------------------------
     // 登录恢复的存储（token 只在内存里；持久化只在 LOGIN_KEY，明文、单键）
@@ -631,7 +639,17 @@ window.__ModuleLoader__.load({
       if (state.mode === mode) return;
       state.mode = mode;
       // 切回聊天模式时丢弃内存中的待带入草稿（不跨模式保留，也不写任何存储）
-      if (mode === 'chat') clearPendingBring();
+      if (mode === 'chat') {
+        clearPendingBring();
+        // 关闭带入对话框、剪贴板读取以及已排队的“确认带入”，避免切回聊天后仍写入工作草稿。
+        if (state.bring.open) closeBringDialog();
+        bringSubmitGeneration += 1;
+        clipboardReadGeneration += 1;
+        if (bringSubmitTimer) {
+          clearTimeout(bringSubmitTimer);
+          bringSubmitTimer = null;
+        }
+      }
       saveMode(mode);
       record(mode === 'chat' ? '切换 → 聊天模式' : '切换 → 工作模式');
       notify();
@@ -673,6 +691,12 @@ window.__ModuleLoader__.load({
     let pendingFillTimer = null;
 
     function openBringDialog(notice) {
+      bringSubmitGeneration += 1;
+      clipboardReadGeneration += 1;
+      if (bringSubmitTimer) {
+        clearTimeout(bringSubmitTimer);
+        bringSubmitTimer = null;
+      }
       state.bring.open = true;
       state.bring.busy = false;
       state.bring.error = '';
@@ -684,6 +708,9 @@ window.__ModuleLoader__.load({
 
     // 仅在用户点击「读取剪贴板」按钮时调用；读到的内容只放进可编辑文本框，不自动填入、不发送。
     function readClipboardIntoDialog() {
+      if (!state.bring.open) return;
+      const generation = ++clipboardReadGeneration;
+      const before = state.bring.text;
       let clipboard = null;
       try {
         clipboard = globalThis.navigator && globalThis.navigator.clipboard;
@@ -697,6 +724,12 @@ window.__ModuleLoader__.load({
       }
       Promise.resolve(clipboard.readText())
         .then((text) => {
+          if (generation !== clipboardReadGeneration || !state.bring.open) return;
+          if (state.bring.text !== before) {
+            state.bring.notice = '检测到文本框已被修改，未覆盖当前内容；请先清空再读取剪贴板';
+            notify();
+            return;
+          }
           if (typeof text === 'string' && text.length > 0) {
             state.bring.text = text.slice(0, 8000);
             state.bring.notice = '已读取剪贴板，请检查/编辑后再点「确认带入（不发送）」';
@@ -706,16 +739,26 @@ window.__ModuleLoader__.load({
           notify();
         })
         .catch(() => {
+          if (generation !== clipboardReadGeneration || !state.bring.open) return;
+          if (state.bring.text !== before) return;
           state.bring.notice = '无法读取剪贴板，请手动粘贴到下方文本框';
           notify();
         });
     }
 
     function closeBringDialog() {
+      // 取消/成功关闭都必须让确认后的延迟填入与未完成的剪贴板读取失效。
+      bringSubmitGeneration += 1;
+      clipboardReadGeneration += 1;
+      if (bringSubmitTimer) {
+        clearTimeout(bringSubmitTimer);
+        bringSubmitTimer = null;
+      }
       state.bring.open = false;
       state.bring.busy = false;
       state.bring.error = '';
       state.bring.notice = '';
+      state.bring.text = '';
       notify();
     }
 
@@ -842,13 +885,29 @@ window.__ModuleLoader__.load({
       }
       state.bring.filling = true;
       notify();
+      const pendingId = pendingBring ? pendingBring.id : 0;
+      let started = null;
       try {
-        uiWorkspace.startSession(); // undefined：不传 options，不用 prompt，不发送消息
+        started = uiWorkspace.startSession(); // undefined：不传 options，不用 prompt，不发送消息
       } catch {
         state.bring.filling = false;
         notify();
         showBringToast(BRING_NO_TARGET_TEXT);
         return;
+      }
+      // startSession 可能是异步实现；显式接住 rejection，既避免未处理异常，也及时解除按钮等待态。
+      if (started && typeof started.then === 'function') {
+        Promise.resolve(started).catch(() => {
+          if (!pendingBring || pendingBring.id !== pendingId) return;
+          if (pendingFillTimer) {
+            clearTimeout(pendingFillTimer);
+            pendingFillTimer = null;
+          }
+          if (!state.bring.filling) return;
+          state.bring.filling = false;
+          notify();
+          showBringToast(BRING_NO_TARGET_TEXT);
+        });
       }
       if (pendingFillTimer) clearTimeout(pendingFillTimer);
       pendingFillTimer = setTimeout(() => {
@@ -878,11 +937,16 @@ window.__ModuleLoader__.load({
       state.bring.busy = true;
       state.bring.error = '';
       notify();
+      const generation = ++bringSubmitGeneration;
       // 先切到工作模式，让输入框可见（切换只是 display 变化，不会重载任何页面）
       if (state.mode !== 'work') switchMode('work');
-      // 给 React 一次提交/挂载的时机，再尝试填入
-      setTimeout(() => {
+      if (bringSubmitTimer) clearTimeout(bringSubmitTimer);
+      // 给 React 一次提交/挂载的时机，再尝试填入；取消、关闭或清理后旧定时器不得再写入。
+      bringSubmitTimer = setTimeout(() => {
+        bringSubmitTimer = null;
+        if (generation !== bringSubmitGeneration || !state.bring.open) return;
         const result = fillWorkDraft(text);
+        if (generation !== bringSubmitGeneration || !state.bring.open) return;
         state.bring.busy = false;
         if (result === 'ok') {
           record('已把内容填入工作模式输入框（未发送）');
@@ -929,9 +993,11 @@ window.__ModuleLoader__.load({
       }
       state.bring.busy = true;
       notify();
+      const generation = webviewGeneration;
       Promise.resolve()
         .then(() => view.executeJavaScript(SCRIPT_READ_SELECTION))
         .then((raw) => {
+          if (generation !== webviewGeneration || element !== view) return;
           state.bring.busy = false;
           const selection = typeof raw === 'string' ? raw : '';
           if (!selection.trim()) {
@@ -951,6 +1017,7 @@ window.__ModuleLoader__.load({
           deliverBringText(template + text, text.length, truncated);
         })
         .catch(() => {
+          if (generation !== webviewGeneration || element !== view) return;
           state.bring.busy = false;
           openBringDialog('读取选中文字失败：请手动粘贴到下方文本框。');
         });
@@ -1069,6 +1136,8 @@ window.__ModuleLoader__.load({
     // webview 生命周期：acquire → 创建元素 → 挂事件 → 首次 dom-ready 后 loadURL
     // ------------------------------------------------------------------
     function releaseWebview() {
+      webviewGeneration += 1;
+      restoreGeneration += 1;
       if (inspectTimer) {
         clearTimeout(inspectTimer);
         inspectTimer = null;
@@ -1106,10 +1175,13 @@ window.__ModuleLoader__.load({
         toastTimer = null;
       }
       state.bring.toast = '';
+      state.bring.busy = false;
     }
 
     function retryWebview() {
-      if (element) return;
+      if (!hostContainer) return;
+      // did-fail-load / render-process-gone 后元素仍在 DOM；只有失败态才允许销毁重建。
+      if (element && state.phase !== 'failed') return;
       releaseWebview();
       state.phase = 'idle';
       state.bridge = 'unknown';
@@ -1117,7 +1189,7 @@ window.__ModuleLoader__.load({
       state.lease = '-';
       state.partition = '-';
       notify();
-      if (hostContainer) ensureWebview(hostContainer);
+      ensureWebview(hostContainer);
     }
 
     // ------------------------------------------------------------------
@@ -1146,6 +1218,7 @@ window.__ModuleLoader__.load({
 
     // 清除已保存副本（token 无效/用户主动退出时调用），静默、不显示 token 值。
     function dropSavedLogin(reason) {
+      restoreGeneration += 1;
       clearLoginStore();
       savedUserToken = null;
       savedTokenAt = 0;
@@ -1171,6 +1244,8 @@ window.__ModuleLoader__.load({
       const currentUrl = typeof view.getURL === 'function' ? view.getURL() : '';
       if (!isChatOrigin(currentUrl)) return;
       restoreAttempted = true;
+      const generation = ++restoreGeneration;
+      const token = savedUserToken;
       state.login.status = 'restoring';
       state.mask = true; // 恢复期间保持遮罩，消除登录页闪烁
       record('登录恢复：检测到已保存 token，尝试写回');
@@ -1178,6 +1253,16 @@ window.__ModuleLoader__.load({
       Promise.resolve()
         .then(() => view.executeJavaScript(writeTokenScript(savedUserToken)))
         .then((ok) => {
+          // 写回期间如果用户清除登录、关闭开关、释放/重建 webview 或保存了新 token，
+          // 这次旧操作不得再 reload 或改界面状态（否则可能把用户刚撤销的登录又恢复回来）。
+          if (
+            generation !== restoreGeneration ||
+            element !== view ||
+            !prefs.rememberLogin ||
+            savedUserToken !== token
+          ) {
+            return;
+          }
           if (ok !== true) {
             dropSavedLogin('写回未生效');
             return;
@@ -1192,6 +1277,14 @@ window.__ModuleLoader__.load({
           }
         })
         .catch(() => {
+          if (
+            generation !== restoreGeneration ||
+            element !== view ||
+            !prefs.rememberLogin ||
+            savedUserToken !== token
+          ) {
+            return;
+          }
           // 静默：不显示错误细节、不影响其它功能
           dropSavedLogin('执行失败');
         });
@@ -1248,9 +1341,20 @@ window.__ModuleLoader__.load({
         dropSavedLogin('页面不可用');
         return;
       }
+      const generation = restoreGeneration;
+      const token = savedUserToken;
       Promise.resolve()
         .then(() => view.executeJavaScript(SCRIPT_READ_PATHNAME))
         .then((pathname) => {
+          if (
+            element !== view ||
+            generation !== restoreGeneration ||
+            !prefs.rememberLogin ||
+            !token ||
+            savedUserToken !== token
+          ) {
+            return;
+          }
           const stillLogin = typeof pathname === 'string' && pathname.indexOf('/sign_in') === 0;
           if (stillLogin) {
             state.login.status = 'still-login';
@@ -1266,6 +1370,15 @@ window.__ModuleLoader__.load({
           autoSaveLogin(view);
         })
         .catch(() => {
+          if (
+            element !== view ||
+            generation !== restoreGeneration ||
+            !prefs.rememberLogin ||
+            !token ||
+            savedUserToken !== token
+          ) {
+            return;
+          }
           dropSavedLogin('路径检查失败');
         });
     }
@@ -1279,26 +1392,43 @@ window.__ModuleLoader__.load({
         notify();
         return;
       }
-      if (!element || typeof element.executeJavaScript !== 'function') {
+      const view = element;
+      if (!view || typeof view.executeJavaScript !== 'function') {
         state.login.status = 'error';
         state.login.error = 'webview 尚未创建或不可用';
         record('保存登录：webview 不可用');
         notify();
         return;
       }
-      const currentUrl = typeof element.getURL === 'function' ? element.getURL() : '';
-      if (!isChatOrigin(currentUrl)) {
+      const getViewUrl = () => {
+        try {
+          return typeof view.getURL === 'function' ? view.getURL() : '';
+        } catch {
+          return '';
+        }
+      };
+      const currentUrl = getViewUrl();
+      if (!isChatOrigin(currentUrl) || isSignInPathname(currentUrl)) {
         state.login.status = 'error';
-        state.login.error = '当前不在 chat.deepseek.com，已拒绝保存';
-        record('保存登录：origin 不符，已拒绝');
+        state.login.error = '当前不在已登录的 chat.deepseek.com 页面，已拒绝保存';
+        record('保存登录：不在已登录页面，已拒绝');
         notify();
         return;
       }
       record('保存登录：读取 userToken（只读一项）');
       Promise.resolve()
-        .then(() => element.executeJavaScript(SCRIPT_READ_USER_TOKEN))
+        .then(() => view.executeJavaScript(SCRIPT_READ_USER_TOKEN))
         .then((token) => {
-          if (!prefs.rememberLogin) return;
+          // 读取可能等待页面加载：期间关闭开关、换页面或重建 webview 后，不保存旧页面的值。
+          if (!prefs.rememberLogin || element !== view) return;
+          const url = getViewUrl();
+          if (!isChatOrigin(url) || isSignInPathname(url)) {
+            state.login.status = 'error';
+            state.login.error = '当前不在已登录的 chat.deepseek.com 页面，已拒绝保存';
+            record('保存登录：读取期间页面已变化，已拒绝');
+            notify();
+            return;
+          }
           if (typeof token !== 'string' || token.length === 0) {
             state.login.status = 'error';
             state.login.error = '页面中没有可读取的 userToken（可能尚未登录）';
@@ -1328,6 +1458,7 @@ window.__ModuleLoader__.load({
           notify();
         })
         .catch(() => {
+          if (!prefs.rememberLogin || element !== view) return;
           state.login.status = 'error';
           state.login.error = '读取失败（详情不记录）';
           record('保存登录：读取失败（静默）');
@@ -1339,6 +1470,8 @@ window.__ModuleLoader__.load({
     function clearSavedLogin() {
       savePrefs({ rememberLogin: false });
       clearLoginStore();
+      const wasRestoring = state.login.status === 'restoring';
+      restoreGeneration += 1;
       loginConfirmedThisRun = false;
       loggedOutThisRun = true;
       savedUserToken = null;
@@ -1350,6 +1483,7 @@ window.__ModuleLoader__.load({
       state.login.savedAt = 0;
       state.login.status = 'cleared';
       state.login.error = '';
+      if (wasRestoring) clearMask();
       record('已清除保存的登录信息');
       notify();
     }
@@ -1378,6 +1512,7 @@ window.__ModuleLoader__.load({
 
       // 保存桥引用：外链订阅（onOpenRequested）与 releaseWebview() 的
       // release(lease) 都需要它。此前这里没有赋值，导致释放分支从未真正调用桥。
+      const generation = webviewGeneration;
       bridge = browser;
       state.bridge = 'ok';
       state.phase = 'acquiring';
@@ -1386,6 +1521,13 @@ window.__ModuleLoader__.load({
       Promise.resolve()
         .then(() => browser.acquire(LEASE_WORKSPACE))
         .then((reservation) => {
+          // cleanup / retry 已经让这次 acquire 过期：归还晚到的租约，不再创建 webview 或改状态。
+          if (generation !== webviewGeneration) {
+            if (reservation && typeof reservation.lease === 'string') {
+              Promise.resolve(browser.release(reservation.lease)).catch(() => {});
+            }
+            return;
+          }
           if (
             !reservation ||
             typeof reservation.lease !== 'string' ||
@@ -1419,10 +1561,12 @@ window.__ModuleLoader__.load({
 
           // —— 只监听事件与计数；不读页面内容、不注入脚本（登录恢复除外） ——
           view.addEventListener('did-start-loading', () => {
+            if (generation !== webviewGeneration) return;
             state.counters.start += 1;
             record('did-start-loading');
           });
           view.addEventListener('did-stop-loading', () => {
+            if (generation !== webviewGeneration) return;
             state.counters.stop += 1;
             if (loadIssued && state.phase !== 'failed') state.phase = 'ready';
             record('did-stop-loading');
@@ -1430,7 +1574,17 @@ window.__ModuleLoader__.load({
             checkLoginPageResult(view);
             autoSaveLogin(view);
           });
+          view.addEventListener('did-finish-load', () => {
+            if (generation !== webviewGeneration) return;
+            // 主框架后续加载成功（例如网络恢复后刷新）时，允许从失败态恢复。
+            if (loadIssued && state.phase === 'failed') {
+              state.phase = 'ready';
+              state.error = '';
+              record('页面加载成功，已从失败状态恢复');
+            }
+          });
           view.addEventListener('did-navigate', (event) => {
+            if (generation !== webviewGeneration) return;
             state.counters.navigate += 1;
             // webview 的 did-navigate 只代表主框架导航，不再区分子框架
             record('did-navigate（导航）');
@@ -1445,6 +1599,7 @@ window.__ModuleLoader__.load({
           });
           // SPA 登录 / 退出不会触发 did-navigate；主框架跳转时检测退出或自动保存。
           view.addEventListener('did-navigate-in-page', (event) => {
+            if (generation !== webviewGeneration) return;
             if (!event || event.isMainFrame !== true) return;
             state.counters.navigateInPage += 1;
             record('did-navigate-in-page（页面内导航）');
@@ -1453,6 +1608,9 @@ window.__ModuleLoader__.load({
             }
           });
           view.addEventListener('did-fail-load', (event) => {
+            if (generation !== webviewGeneration) return;
+            // did-fail-load 也会为子框架触发；广告/嵌入 iframe 失败不能让整个聊天页进入失败态。
+            if (event && event.isMainFrame === false) return;
             const code = event && typeof event.errorCode === 'number' ? event.errorCode : 0;
             if (code === -3) return; // ERR_ABORTED：用户主动中断，不算失败
             state.counters.fail += 1;
@@ -1462,6 +1620,7 @@ window.__ModuleLoader__.load({
             clearMask();
           });
           view.addEventListener('dom-ready', () => {
+            if (generation !== webviewGeneration) return;
             state.counters.domReady += 1;
             if (!loadIssued) {
               loadIssued = true;
@@ -1487,11 +1646,15 @@ window.__ModuleLoader__.load({
             }
           });
           view.addEventListener('render-process-gone', () => {
+            if (generation !== webviewGeneration) return;
             state.counters.gone += 1;
+            state.phase = 'failed';
+            state.error = '聊天页面渲染进程已退出';
+            clearMask();
             record('render-process-gone');
           });
           view.addEventListener('destroyed', () => {
-            record('webview destroyed');
+            if (generation === webviewGeneration) record('webview destroyed');
           });
 
           element = view;
@@ -1528,9 +1691,13 @@ window.__ModuleLoader__.load({
           notify();
         })
         .catch((error) => {
+          if (generation !== webviewGeneration) return;
+          const detail = firstLine(error);
+          // acquire 已成功但后续创建失败时也可能持有租约；先统一清理，避免泄漏与孤儿 webview。
+          releaseWebview();
           state.phase = 'failed';
-          state.bridge = state.bridge === 'unknown' ? 'missing' : state.bridge;
-          state.error = firstLine(error);
+          state.error = detail;
+          state.mask = false;
           record('acquire / 创建失败');
         });
     }
@@ -3259,6 +3426,40 @@ window.__ModuleLoader__.load({
                 '正在加载聊天页面…',
               )
             : null,
+          // 加载失败时给一个直接可点的重试入口，不让用户只能去设置里的诊断面板找。
+          !state.mask && state.phase === 'failed'
+            ? h(
+                'div',
+                {
+                  role: 'alert',
+                  style: {
+                    position: 'absolute',
+                    inset: 0,
+                    zIndex: 3,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 24,
+                    boxSizing: 'border-box',
+                    background: 'var(--dsw-alias-bg-base, #fff)',
+                    color: LABEL_COLOR,
+                    textAlign: 'center',
+                    pointerEvents: 'auto',
+                  },
+                },
+                h(
+                  'div',
+                  { style: { maxWidth: 420 } },
+                  h('div', { style: { fontSize: 14, fontWeight: 600, marginBottom: 6 } }, '聊天页加载失败'),
+                  h('div', { style: { fontSize: 12, opacity: 0.72, lineHeight: 1.6, wordBreak: 'break-word' } }, state.error || '请检查网络后重试。'),
+                  h(
+                    'div',
+                    { style: { marginTop: 12 } },
+                    button('重试', retryWebview, { active: true, title: '重新创建聊天 webview' }),
+                  ),
+                ),
+              )
+            : null,
         ),
         // 没有桌面桥时的提示（Web 环境），此时不覆盖应用
         chatVisible && state.bridge === 'missing'
@@ -3333,6 +3534,12 @@ window.__ModuleLoader__.load({
         ctx.effect(
           () => () => {
             appCtx = null;
+            bringSubmitGeneration += 1;
+            clipboardReadGeneration += 1;
+            if (bringSubmitTimer) {
+              clearTimeout(bringSubmitTimer);
+              bringSubmitTimer = null;
+            }
             clearPendingBring();
             clearSidebarToggleHiding();
             releaseWebview();

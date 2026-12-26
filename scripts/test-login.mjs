@@ -22,6 +22,7 @@ async function setup({ prefs, storage = new Map(), pageToken = '' } = {}) {
   const handlers = new Map();
   const view = {
     url: 'about:blank', pageToken, reads: 0, reloads: 0, pending: null, rejectReads: false,
+    pendingWrite: null, pendingPath: null,
     setAttribute(name, value) { if (name === 'src') this.url = value; },
     addEventListener(name, callback) { handlers.set(name, callback); },
     getURL() { return this.url; },
@@ -33,13 +34,20 @@ async function setup({ prefs, storage = new Map(), pageToken = '' } = {}) {
         if (this.rejectReads) return Promise.reject(new Error('fixture-read-error'));
         if (this.pending) return this.pending;
       }
-      return Promise.resolve(vm.runInNewContext(script, {
+      const execute = () => vm.runInNewContext(script, {
         location: { pathname: new URL(this.url).pathname },
         localStorage: {
           getItem: key => { assert.equal(key, 'userToken'); return this.pageToken; },
           setItem: (key, value) => { assert.equal(key, 'userToken'); this.pageToken = value; },
         },
-      }));
+      });
+      if (this.pendingWrite && script.includes('setItem("userToken"')) {
+        return this.pendingWrite.then(execute);
+      }
+      if (this.pendingPath && script.includes('location.pathname')) {
+        return this.pendingPath.then(execute);
+      }
+      return Promise.resolve(execute());
     },
   };
   const React = {
@@ -229,4 +237,49 @@ test('读取失败或空值不覆盖已有副本，事件日志不记录令牌',
   await s.navigate('https://chat.deepseek.com/a/session2', { spa: true });
   assert.equal(s.saved().token, FIRST);
   assert.equal(JSON.stringify(s.api.state.events).includes(FIRST), false);
+});
+
+test('恢复写回期间清除登录，旧恢复不会 reload 或把状态改回已恢复', async () => {
+  const storage = new Map([[LOGIN, JSON.stringify({ v: 1, token: FIRST, savedAt: 1 })]]);
+  const s = await setup({ storage });
+  let finishWrite;
+  s.view.pendingWrite = new Promise(resolve => { finishWrite = resolve; });
+  await s.navigate('https://chat.deepseek.com/');
+  assert.equal(s.view.reloads, 0);
+  s.api.clearSavedLogin();
+  finishWrite();
+  await flush();
+  await flush();
+  assert.equal(s.view.reloads, 0);
+  assert.equal(s.api.prefs.rememberLogin, false);
+  assert.equal(s.api.state.login.status, 'cleared');
+  assert.equal(s.saved(), null);
+});
+
+test('恢复后检查登录页期间清除登录，旧检查不会把状态改回已恢复', async () => {
+  const storage = new Map([[LOGIN, JSON.stringify({ v: 1, token: FIRST, savedAt: 1 })]]);
+  const s = await setup({ storage });
+  await s.navigate('https://chat.deepseek.com/');
+  assert.equal(s.view.reloads, 1);
+  let finishPath;
+  s.view.pendingPath = new Promise(resolve => { finishPath = resolve; });
+  await s.stopLoading();
+  s.api.clearSavedLogin();
+  finishPath();
+  await flush();
+  await flush();
+  assert.equal(s.api.state.login.status, 'cleared');
+  assert.equal(s.api.prefs.rememberLogin, false);
+  assert.equal(s.saved(), null);
+});
+
+test('登录页上手动保存不会保存残留 userToken', async () => {
+  const s = await setup({ pageToken: FIRST });
+  await s.navigate('https://chat.deepseek.com/sign_in');
+  assert.equal(s.view.reads, 0);
+  s.api.saveLogin();
+  await flush();
+  assert.equal(s.view.reads, 0);
+  assert.equal(s.saved(), null);
+  assert.equal(s.api.state.login.status, 'error');
 });

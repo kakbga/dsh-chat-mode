@@ -80,6 +80,10 @@ async function setup({ withOpenBridge = true, openThrows = false } = {}) {
         attrs[name] = value;
         if (name === 'src') this.url = value;
       },
+      fire(name, event) {
+        const handler = handlers.get(name);
+        if (handler) handler(event);
+      },
       getURL() { return this.url; },
       loadURL(url) { this.url = url; return Promise.resolve(); },
       executeJavaScript() { return Promise.resolve(''); },
@@ -215,6 +219,62 @@ test('onOpenRequested 注册抛错或 window.open 抛错都不会影响聊天模
   throwing.request('lease-1', 'https://example.com/');
   assert.ok(throwing.api.state.events.some(event => event.label.includes('外链打开失败')));
   assert.equal(throwing.api.openExternalFromChat('https://example.com/'), false);
+});
+
+test('acquire 期间释放后，晚到的租约会立即归还且不会创建孤儿 webview', async () => {
+  const s = await setup();
+  let finishAcquire;
+  s.bridge.acquire = () => new Promise(resolve => { finishAcquire = resolve; });
+  s.api.ensureWebview(s.container);
+  await flush();
+  assert.equal(typeof finishAcquire, 'function');
+  s.api.releaseWebview();
+  finishAcquire({ lease: 'late-lease', partition: 'late-partition' });
+  await flush();
+  await flush();
+  assert.equal(s.views.length, 0);
+  assert.equal(s.container.children.length, 0);
+  assert.deepEqual(s.calls.released, ['late-lease']);
+});
+
+test('acquire 失败会撤掉加载遮罩；子框架失败不算整页失败', async () => {
+  const failed = await setup();
+  failed.bridge.acquire = async () => { throw new Error('fixture-acquire-failed'); };
+  failed.api.ensureWebview(failed.container);
+  await waitFor(() => failed.api.state.phase === 'failed');
+  assert.equal(failed.api.state.mask, false);
+
+  const s = await setup();
+  await s.start();
+  s.views[0].fire('dom-ready');
+  await flush();
+  s.views[0].fire('did-fail-load', { isMainFrame: false, errorCode: -106 });
+  assert.notEqual(s.api.state.phase, 'failed');
+  assert.equal(s.api.state.counters.fail, 0);
+  s.views[0].fire('did-stop-loading');
+  assert.equal(s.api.state.phase, 'ready');
+});
+
+test('主框架加载失败后重试会重建 webview，后续成功加载可恢复状态', async () => {
+  const s = await setup();
+  await s.start();
+  s.views[0].fire('dom-ready');
+  await flush();
+  s.views[0].fire('did-stop-loading');
+  assert.equal(s.api.state.phase, 'ready');
+
+  s.views[0].fire('did-fail-load', { isMainFrame: true, errorCode: -106 });
+  assert.equal(s.api.state.phase, 'failed');
+  assert.equal(s.api.state.mask, false);
+  s.views[0].fire('did-finish-load');
+  assert.equal(s.api.state.phase, 'ready');
+  assert.equal(s.api.state.error, '');
+
+  s.views[0].fire('did-fail-load', { isMainFrame: true, errorCode: -106 });
+  s.api.retryWebview();
+  await waitFor(() => s.views.length === 2);
+  assert.equal(s.calls.acquired.length, 2);
+  assert.deepEqual(s.calls.released, ['lease-1']);
 });
 
 test('包名、bundle 引用、客户端模块 id 与仓库元数据统一为个人维护版', () => {

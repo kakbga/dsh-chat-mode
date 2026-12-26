@@ -30,8 +30,8 @@ writeFileSync(join(packageDir, 'package.json'), JSON.stringify(manifest, null, 2
 const readme = readFileSync(join(packageDir, 'README.md'), 'utf8');
 writeFileSync(join(packageDir, 'README.md'),
   '# @kakbga/dsh-chat-mode — npm 分发包\n\n' +
-  '与 kakbga/dsh-chat-mode 的 GitHub 源码分发并行，使用相同功能代码。\n\n' +
-  '安装：`dsh plugin --profile desktop add @kakbga/dsh-chat-mode`。GitHub 与 npm 使用同一包名；旧 @starplume / @local 安装迁移方法见下方安装说明。\n\n' +
+  '与 kakbga/dsh-chat-mode 的 GitHub 源码分发使用相同的功能代码。\n\n' +
+  '安装：`dsh plugin --profile desktop add @kakbga/dsh-chat-mode`。\n\n' +
   readme.replaceAll('(assets/screenshots/', '(https://raw.githubusercontent.com/kakbga/dsh-chat-mode/v' + manifest.version + '/assets/screenshots/'));
 const packed = Object.values(JSON.parse(execFileSync(process.execPath,
   [npmCli, 'pack', packageDir, '--pack-destination', output, '--ignore-scripts', '--json'],
