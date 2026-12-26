@@ -1,6 +1,5 @@
-# 自动发布流程（两种触发方式任选其一）：
-#   1. 推送 v* tag：secret-scan → 校验版本 → 打包 → npm Trusted Publishing（OIDC）→ GitHub Release
-#   2. 在 GitHub 网页发布正式 Release：同样执行上述流程；Release 已存在时最后一步自动跳过
+# 自动发布流程：在 GitHub 网页发布正式 Release 后，依次执行
+#   secret-scan → 校验 tag / 版本 / main 历史 → 打包 → npm Trusted Publishing（OIDC）
 # npm 发布使用 GitHub Actions 的短时 OIDC 凭据，不读取 NPM_TOKEN，也不需要人工输入 2FA。
 # 仅允许正式版本（v1.2.3 形式）；预发布版本不会触发 npm 发布。
 #
@@ -14,23 +13,20 @@
 # 2026-09-03 之后新建的信任配置默认只允许 npm stage publish；不勾选 Allow npm publish 时，
 # 下面的 npm publish 会被拒绝。新配置还需要在创建后的 2 天内完成首次成功发布，否则会过期。
 #
-# 局限（务必知情）：push/tag 事件在内容上传之后才触发，工作流无法阻止或撤销推送。
-# 若发布时扫描失败，请删除 tag、回退提交，并轮换可能已泄露的凭证。
+# 局限（务必知情）：触发时 GitHub Release 已经公开；如果后续检查或 npm 发布失败，
+# 需要修复后重跑，或撤回 Release。若扫描发现凭证，请回退并轮换可能已泄露的凭证。
 name: release
 
 on:
-  push:
-    tags:
-      - 'v*'
   release:
     types: [published]
 
-# 同一个 tag 的 push 与 release 触发排队执行，避免偶发并发重复发布。
+# 同一 tag 的重复触发排队执行。
 concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
-# 默认只读；仅真正发布 npm 的 job 额外申请 id-token，仅创建 Release 时申请 contents: write。
+# 默认只读；仅真正发布 npm 的 job 额外申请 id-token。
 permissions:
   contents: read
 
@@ -61,7 +57,7 @@ jobs:
     needs: secret-scan
     runs-on: ubuntu-latest
     permissions:
-      contents: write # 创建 GitHub Release
+      contents: read
       id-token: write # 让 npm CLI 用 GitHub OIDC 换取短时发布凭据
     steps:
       - name: 解析并校验发布 tag
@@ -196,15 +192,3 @@ jobs:
           done
           echo "::error::npm publish 已返回成功，但 5 分钟内无法在官方源确认 ${spec}；请检查 npm 页面和运行日志。"
           exit 1
-
-      - name: 创建 GitHub Release（npm 发布成功后）
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "GitHub Release ${RELEASE_TAG} 已存在（例如网页发布触发），跳过创建。"
-            exit 0
-          fi
-          gh release create "${RELEASE_TAG}" --generate-notes --verify-tag
