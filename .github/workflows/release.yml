@@ -1,5 +1,16 @@
-# 自动发布：创建 GitHub Release 前必须先通过同一套 secret 扫描。
-# 这是“发布守卫”的后半段：即使 tag 已经推送，扫描失败也不会生成 Release 产物。
+# 自动发布流程：
+#   secret-scan → 校验 tag / 版本 → 打包 → npm Trusted Publishing（OIDC）→ GitHub Release
+# npm 发布使用 GitHub Actions 的短时 OIDC 凭据，不读取 NPM_TOKEN，也不需要人工输入 2FA。
+#
+# 首次启用前，维护者需要在 npmjs.com → @kakbga/dsh-chat-mode → Settings → Trusted publishing
+# 添加一次 GitHub Actions 信任配置：
+#   Organization or user: kakbga
+#   Repository:           dsh-chat-mode
+#   Workflow filename:    release.yml
+#   Environment name:     （留空）
+#   Allowed actions:      勾选 Allow npm publish
+# 2026-09-03 之后新建的信任配置默认只允许 npm stage publish；不勾选 Allow npm publish 时，
+# 下面的 npm publish 会被拒绝。新配置还需要在创建后的 2 天内完成首次成功发布，否则会过期。
 #
 # 局限（务必知情）：push/tag 事件在内容上传之后才触发，工作流无法阻止或撤销推送。
 # 若发布时扫描失败，请删除 tag、回退提交，并轮换可能已泄露的凭证。
@@ -9,10 +20,10 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
+# 默认只读；仅真正发布 npm 的 job 额外申请 id-token，仅创建 Release 时申请 contents: write。
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   secret-scan:
@@ -37,9 +48,12 @@ jobs:
         run: node scripts/scan-secrets.mjs --history
 
   publish-release:
-    name: publish-github-release
+    name: publish-npm-and-github-release
     needs: secret-scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # 创建 GitHub Release
+      id-token: write # 让 npm CLI 用 GitHub OIDC 换取短时发布凭据
     steps:
       - name: 仅接受 tag 触发
         run: |
@@ -53,10 +67,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Node（Trusted Publishing 需要 Node ≥ 22.14、npm ≥ 11.5.1）
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
 
       - name: 校验 tag 与 package.json 版本一致
         run: |
@@ -66,11 +82,73 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME} 与 package.json 的 version ${version} 不一致"
             exit 1
           fi
+          echo "Node $(node --version)，npm $(npm --version)"
 
-      - name: 创建 GitHub Release（扫描已通过才会执行）
+      - name: 生成 npm 分发包
+        id: pack
+        run: |
+          set -euo pipefail
+          npm run pack:npm --silent > "${RUNNER_TEMP}/npm-pack.json"
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const meta = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'npm-pack.json'), 'utf8'));
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+          if (meta.name !== manifest.name || meta.version !== manifest.version) {
+            throw new Error(`打包结果 ${meta.name}@${meta.version} 与 package.json ${manifest.name}@${manifest.version} 不一致`);
+          }
+          if (!meta.tarball || !meta.integrity) {
+            throw new Error('打包结果缺少 tarball 或 integrity');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `tarball=${meta.tarball}\nintegrity=${meta.integrity}\n`);
+          console.log(`待发布：${meta.name}@${meta.version}`);
+          console.log(`tarball：${meta.tarball}`);
+          console.log(`integrity：${meta.integrity}`);
+          NODE
+
+      - name: 检查 npm 是否已有同一版本
+        id: npm_version
+        env:
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          spec="$(node -p "require('./package.json').name + '@' + require('./package.json').version")"
+          view_err="${RUNNER_TEMP}/npm-view.err"
+          if existing="$(npm view "$spec" dist.integrity --registry=https://registry.npmjs.org/ --loglevel=error 2>"$view_err")"; then
+            if [ "$existing" != "$INTEGRITY" ]; then
+              echo "::error::npm 上已有 ${spec}，但 dist.integrity 与本次打包产物不一致；请提升版本号，不能覆盖已发布版本。"
+              exit 1
+            fi
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "${spec} 已发布且内容一致，跳过 npm publish（可安全重跑）。"
+          else
+            if ! grep -q 'E404' "$view_err"; then
+              cat "$view_err" >&2
+              echo "::error::无法确认 ${spec} 是否已发布（npm view 返回的不是 E404）；停止，不盲目发布。"
+              exit 1
+            fi
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+            echo "${spec} 尚未发布。"
+          fi
+
+      - name: 发布到 npm（Trusted Publishing / OIDC）
+        if: steps.npm_version.outputs.already_published != 'true'
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          echo "使用 npm Trusted Publishing（OIDC）发布 ${TARBALL}"
+          npm publish "${TARBALL}" --access public --tag latest --registry=https://registry.npmjs.org/
+
+      - name: 创建 GitHub Release（npm 发布成功后）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "GitHub Release ${GITHUB_REF_NAME} 已存在，跳过创建。"
+            exit 0
+          fi
           release_flags=()
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             release_flags+=(--prerelease)

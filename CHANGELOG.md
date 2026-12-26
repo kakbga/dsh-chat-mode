@@ -1,5 +1,12 @@
 # Changelog
 
+## 未发布
+
+### 构建与发布
+
+- `.github/workflows/release.yml` 在推送 `v*` tag 后通过 npm Trusted Publishing（OIDC）自动发布 npm 包，随后创建 GitHub Release；不再需要手动运行 `npm publish` 或输入 2FA，也不读取 `NPM_TOKEN`。
+- 自动发布前仍会运行 secret 扫描并校验 tag 与版本一致；重复运行工作流时，如果同版本已发布且内容一致则跳过 npm 发布，内容不一致则报错，不会覆盖已有版本。
+
 ## 0.1.0-beta.1 — 2026-12-26
 
 ### 修复

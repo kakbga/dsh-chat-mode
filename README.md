@@ -115,7 +115,40 @@ dsh plugin --profile desktop add @kakbga/dsh-chat-mode
 
 ## 开发与发布自查
 
-GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名、bundle 引用和客户端模块 id 保持一致。运行 `npm run pack:npm` 会在系统临时目录生成 `.tgz`，并添加 npm 发布元数据；脚本只打包，不自动发布。仓库保留 `private: true` 防止直接发布开发目录，打包副本会移除它。维护者登录 npm 后，可用 `npm publish <打包脚本输出的 .tgz> --access public --registry https://registry.npmjs.org/` 发布。
+GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名、bundle 引用和客户端模块 id 保持一致。运行 `npm run pack:npm` 会在系统临时目录生成 `.tgz`，并添加 npm 发布元数据；脚本只负责打包。仓库保留 `private: true` 防止误发开发目录，打包副本会移除它。
+
+### 自动发布到 npm
+
+推送 `v*` tag（例如 `v0.1.0-beta.2`）后，`.github/workflows/release.yml` 会：
+
+1. 先跑完整的 secret 扫描；
+2. 校验 tag（去掉开头的 `v`）与 `package.json` 的 `version` 完全一致；
+3. 用 `npm run pack:npm` 生成待发布的 `.tgz`，并检查 npm 上是否已有同版本：内容一致才跳过发布（便于安全重跑），`dist.integrity` 不一致则直接报错，绝不覆盖已发布版本；
+4. 用 **npm Trusted Publishing（OIDC）** 直接把 `.tgz` 发布到 npm 官方源，`latest` 指向新版本；npm 会自动生成 provenance；
+5. npm 发布成功后，才创建 GitHub Release（版本号带 `-` 的自动标为 prerelease）。
+
+发布任务使用 GitHub Actions 的短时 OIDC 凭据，不保存或读取 `NPM_TOKEN`，发布时也不需要人工输入 2FA。工作流使用 Node 24（npm Trusted Publishing 要求 Node ≥ 22.14、npm ≥ 11.5.1）。
+
+**首次启用前，需要在 npm 网站配置一次信任关系**：登录 npmjs.com → `@kakbga/dsh-chat-mode` → Settings → Trusted publishing → GitHub Actions，填写：
+
+| 字段 | 值 |
+| --- | --- |
+| Organization or user | `kakbga` |
+| Repository | `dsh-chat-mode` |
+| Workflow filename | `release.yml`（只填文件名） |
+| Environment name | 留空 |
+| Allowed actions | 勾选 **Allow npm publish** |
+
+注意：npm 新建的信任配置默认只允许 `npm stage publish`；如果没有另外勾选 **Allow npm publish**，自动发布会被 npm 拒绝。信任配置需要在创建后 2 天内完成首次成功发布，否则会过期，过期后得删除重建。发布使用 GitHub 托管的 runner；`package.json` 的 `repository.url` 必须保持指向本仓库，改名或转移仓库后要同步更新并重新配置。
+
+之后发新版只需：修改 `package.json` 的 `version` 和 `CHANGELOG.md` → 提交并推送到 main → 创建并推送匹配的 tag，例如：
+
+```powershell
+git tag -a v0.1.0-beta.2 -m "v0.1.0-beta.2"
+git push origin v0.1.0-beta.2
+```
+
+不需要再手动执行 `npm publish` 或输入 2FA。工作流只由 `v*` tag 推送触发；需要在 Actions 页面重跑失败的任务时，可以直接使用 Re-run jobs。
 
 仓库自带一个 secret 扫描脚本，供本地自查和 GitHub Actions 使用。它**不包含在 npm 打包产物里**（`scripts/` 与 `.github/` 不在 `package.json` 的 `files` 列表）；但如果通过 `git clone` 安装，这两个目录仍会随仓库下载到本机，只是插件运行时不会用到它们。
 
@@ -139,7 +172,7 @@ node scripts/scan-secrets.mjs --staged
 ### CI 能保证什么、不能保证什么
 
 - **PR 合入 main 之前**：把 `secret-scan` 设为必需状态检查（仓库 **Settings → Rules → Rulesets**，对 main 启用 “Require status checks to pass”，并把 `secret-scan` 加进去），扫描失败时 PR 无法合并。注意：仓库 owner 需要在 GitHub 上完成这一配置，工作流文件本身无法强制它生效。
-- **打 tag 之后**：`release` 工作流（`.github/workflows/release.yml`）会先跑同一套扫描，扫描失败就不会创建 GitHub Release；它还会校验 tag 与 `package.json` 版本一致。
+- **打 tag 之后**：`release` 工作流（`.github/workflows/release.yml`）会先跑同一套扫描，扫描失败就不会发布 npm 包，也不会创建 GitHub Release；它还会校验 tag 与 `package.json` 版本一致，并核对 npm 上的同版本内容，拒绝覆盖已发布版本。
 - **不能保证**：`git push` 或 tag 推送本身无法被工作流阻止或撤销——push 事件是在内容已经上传之后才触发的。如果推送后扫描才失败，需要删除 tag / 回退提交，并**轮换可能已泄露的凭证**。
 
 工作流里用 `fetch-depth: 0` 拉完整历史，否则 `--history` 看不到旧提交。
