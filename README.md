@@ -113,7 +113,8 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 2. 校验 tag（去掉开头的 `v`）与 `package.json` 的 `version` 完全一致，并确认 tag 指向的提交在 `main` 历史中；非正式版本会被拒绝；
 3. 用 `npm run pack:npm` 生成待发布的 `.tgz`，并检查 npm 上是否已有同版本：内容一致才跳过发布（便于安全重跑），`dist.integrity` 不一致则直接报错，绝不覆盖已发布版本；
 4. 用 **npm Trusted Publishing（OIDC）** 直接把 `.tgz` 发布到 npm 官方源，`latest` 指向新版本；npm 会自动生成 provenance；
-5. 等待 npm 官方源能查询到新版本且内容一致，确认上架后才算成功。
+5. 等待 npm 官方源能查询到新版本且内容一致，确认上架后才算成功；
+6. 如果是推送 tag 触发且 GitHub Release 还不存在，创建正式 Release；网页发布时 Release 已存在，则跳过创建。
 
 发布任务使用 GitHub Actions 的短时 OIDC 凭据，不保存或读取 `NPM_TOKEN`，发布时也不需要人工输入 2FA。工作流使用 Node 24（npm Trusted Publishing 要求 Node ≥ 22.14、npm ≥ 11.5.1）。
 
@@ -129,7 +130,9 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 注意：npm 新建的信任配置默认只允许 `npm stage publish`；如果没有另外勾选 **Allow npm publish**，自动发布会被 npm 拒绝。信任配置需要在创建后 2 天内完成首次成功发布，否则会过期，过期后得删除重建。发布使用 GitHub 托管的 runner；`package.json` 的 `repository.url` 必须保持指向本仓库，改名或转移仓库后要同步更新并重新配置。
 
-工作流只由 **GitHub 网页发布正式 Release** 触发（`release.published`），不需要命令行，也不会因为推送 tag 而重复运行：
+工作流支持两种触发方式。
+
+**方式一：在 GitHub 网页发布**：
 
 1. 先在 GitHub 网页修改 `package.json` 的 `version` 和 `CHANGELOG.md`，提交到 `main`。
 2. 打开仓库的 **Releases → Draft a new release**。
@@ -138,7 +141,14 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 发布 Release 会触发工作流。注意：如果后续 npm 发布失败，这个已经公开的 GitHub Release 不会自动撤回；修正问题后重跑工作流，成功后才会有对应的 npm 版本。
 
-整个过程不需要手动执行 `npm publish` 或输入 2FA；需要在 Actions 页面重跑失败的任务时，可以直接使用 Re-run jobs。
+**方式二：推送 tag**。修改并提交版本后执行：
+
+```powershell
+git tag -a v1.0.1 -m "v1.0.1"
+git push origin v1.0.1
+```
+
+网页用新 tag 发 Release 时，GitHub 可能同时产生 `push` 和 `release` 两个事件，因此 Actions 里可能出现两条运行：先到的完成 npm 发布并等待上架，后到的发现同版本已发布后直接跳过。两条都成功、只发布一次是正常结果。两种方式都不需要手动执行 `npm publish` 或输入 2FA。
 
 仓库自带一个 secret 扫描脚本，供本地自查和 GitHub Actions 使用。它**不包含在 npm 打包产物里**（`scripts/` 与 `.github/` 不在 `package.json` 的 `files` 列表）；但如果通过 `git clone` 安装，这两个目录仍会随仓库下载到本机，只是插件运行时不会用到它们。
 
