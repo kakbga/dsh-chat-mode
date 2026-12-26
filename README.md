@@ -119,7 +119,7 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 ### 自动发布到 npm
 
-推送 `v*` tag（例如 `v0.1.0-beta.2`）后，`.github/workflows/release.yml` 会：
+推送 `v*` tag 后，`.github/workflows/release.yml` 会：
 
 1. 先跑完整的 secret 扫描；
 2. 校验 tag（去掉开头的 `v`）与 `package.json` 的 `version` 完全一致；
@@ -144,8 +144,8 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 之后发新版只需：修改 `package.json` 的 `version` 和 `CHANGELOG.md` → 提交并推送到 main → 创建并推送匹配的 tag，例如：
 
 ```powershell
-git tag -a v0.1.0-beta.2 -m "v0.1.0-beta.2"
-git push origin v0.1.0-beta.2
+git tag -a v0.1.0-beta.3 -m "v0.1.0-beta.3"
+git push origin v0.1.0-beta.3
 ```
 
 不需要再手动执行 `npm publish` 或输入 2FA。工作流只由 `v*` tag 推送触发；需要在 Actions 页面重跑失败的任务时，可以直接使用 Re-run jobs。
