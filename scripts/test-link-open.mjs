@@ -217,12 +217,12 @@ test('onOpenRequested 注册抛错或 window.open 抛错都不会影响聊天模
   assert.equal(throwing.api.openExternalFromChat('https://example.com/'), false);
 });
 
-test('仓库元数据指向个人维护仓库，包名与模块 id 保持上游一致', () => {
+test('包名、bundle 引用、客户端模块 id 与仓库元数据统一为个人维护版', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8');
-  assert.equal(manifest.name, '@starplume/dsh-chat-mode');
-  assert.ok(patch.includes("name: '@starplume/dsh-chat-mode'"));
-  assert.ok(source.includes("id: '@starplume/dsh-chat-mode'"));
+  assert.equal(manifest.name, '@kakbga/dsh-chat-mode');
+  assert.ok(patch.includes("name: '@kakbga/dsh-chat-mode'"));
+  assert.ok(source.includes("id: '@kakbga/dsh-chat-mode'"));
   assert.ok(String(manifest.repository.url).includes('github.com/kakbga/dsh-chat-mode'));
   assert.ok(manifest.homepage.includes('github.com/kakbga/dsh-chat-mode'));
   assert.ok(manifest.bugs.url.includes('github.com/kakbga/dsh-chat-mode'));

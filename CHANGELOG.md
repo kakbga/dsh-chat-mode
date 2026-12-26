@@ -10,6 +10,7 @@
 
 ### 变更
 
-- 仓库链接改为个人维护仓库 [kakbga/dsh-chat-mode](https://github.com/kakbga/dsh-chat-mode)；包名、bundle 引用与客户端模块 id 仍为 `@starplume/dsh-chat-mode`，插件设置与登录副本的存储键未变。
+- 仓库链接改为个人维护仓库 [kakbga/dsh-chat-mode](https://github.com/kakbga/dsh-chat-mode)；npm 包名、bundle 引用、客户端模块 id 与打包元数据统一为 `@kakbga/dsh-chat-mode`，与上游曾发布的 `@starplume/dsh-chat-mode` 分开。插件设置与登录副本的存储键未变。
+- 安装方式改为 `dsh plugin --profile desktop add @kakbga/dsh-chat-mode`（或用本仓库源码目录 / Junction 安装）；迁移前先移除上游旧包 `@starplume/dsh-chat-mode` 或更早的 `@local/dsh-chat-mode`，不要混装。
 - `LICENSE` 保留上游 Starp1ume 的 MIT 版权声明，并加入维护者 kakbga 的版权声明。
 - 隐私与诊断说明同步：只有聊天网页请求在新窗口打开 http(s) 链接时，才通过 `window.open` 交给 DSH 桌面端并由系统默认浏览器打开；插件自身不请求该地址。

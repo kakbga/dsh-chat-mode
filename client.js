@@ -31,7 +31,7 @@
 // ============================================================================
 
 window.__ModuleLoader__.load({
-  id: '@starplume/dsh-chat-mode',
+  id: '@kakbga/dsh-chat-mode',
   factory(require) {
     const React = require('react');
     const h = React.createElement;

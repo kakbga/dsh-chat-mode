@@ -4,6 +4,7 @@
 
 > **非官方说明**：本项目是个人开发的第三方插件，与 DeepSeek 官方无关。
 > 使用本插件前请自行确认符合 DeepSeek 的服务条款；因使用本插件产生的账号或数据风险由使用者自行承担。
+> **个人维护版**：本仓库使用独立 npm 包名 `@kakbga/dsh-chat-mode`，与上游曾发布的 `@starplume/dsh-chat-mode` 不是同一个包，请不要混装。
 > **测试范围**：Windows + **DSH 0.2.1-rc.5** 已验证插件加载、模式切换与已有登录恢复；新增自动保存通过 13 项假凭据回归。首次手动登录后的自动保存尚未真人重新登录验收，其他系统未经验证。
 
 ## 界面预览
@@ -30,23 +31,32 @@
 
 ## 安装
 
-以下本地安装步骤以 Windows 上的 DSH 桌面端为例（基础验证版本为 0.2.1-rc.5）。通过对话安装时，需要当前会话可以执行 plugin_manager。
+以下步骤以 Windows 上的 DSH 桌面端为例。通过对话安装时，需要当前会话可以执行 plugin_manager。
 
-推荐从 npm 安装（无需 GitHub 的 Git 连接）：
+本维护版使用独立的 npm 包名 `@kakbga/dsh-chat-mode`。请先移除上游 npm 发布版 `@starplume/dsh-chat-mode`（如果装过），再安装下面的包；更早的本地开发版 `@local/dsh-chat-mode` 也先移除：
 
 ```powershell
-dsh plugin --profile desktop add @starplume/dsh-chat-mode
+dsh plugin --profile desktop remove @starplume/dsh-chat-mode
+dsh plugin --profile desktop remove @local/dsh-chat-mode
 ```
 
-**旧开发版迁移**：如果已安装 `@local/dsh-chat-mode`，先完全退出 DSH，执行 `dsh plugin --profile desktop remove @local/dsh-chat-mode`，再安装上面的 npm 包；本地开发者改用 `dsh plugin --profile desktop add D:\path\to\dsh-chat-mode` 重新建立目录链接。请勿同时启用两个包名。插件设置与登录副本的存储键未变，迁移无需清除；不要执行卸载章节中的「关闭并清除登录」。
+请勿同时启用多个包名。插件设置与登录副本的存储键未变，迁移无需清除；不要执行卸载章节中的「关闭并清除登录」。
 
-以下为本地源码开发安装方式：
+### 从 npm 安装（推荐）
+
+```powershell
+dsh plugin --profile desktop add @kakbga/dsh-chat-mode
+```
+
+如果 npm 上还没有对应版本，或需要直接改代码，请使用下面的本地源码安装方式。
+
+### 本地源码安装
 
 1. 克隆本仓库（`git clone https://github.com/kakbga/dsh-chat-mode.git dsh-chat-mode`）。
-2. 保持该目录在原位。安装时 DSH 会把它以 **Junction（目录链接）** 的方式链到 profile 的 `node_modules/@starplume/dsh-chat-mode`，**之后不要移动、重命名或删除该目录**，否则插件会失效。
+2. 保持该目录在原位。安装时 DSH 会把它以 **Junction（目录链接）** 的方式链到 profile 的 `node_modules/@kakbga/dsh-chat-mode`，**之后不要移动、重命名或删除该目录**，否则插件会失效。
 3. 在 DSH 的对话里让 agent 安装，例如：
 
-   > 用 plugin_manager 的 install_bundle 安装插件，target 为 `D:\path\to\dsh-chat-mode`（填本目录的绝对路径）。
+   > 用 plugin_manager 的 install_bundle 安装插件，target 为 `C:\Users\<你的用户名>\Documents\GitHub\dsh-chat-mode`（填本目录的绝对路径）。
 
    如果不熟悉，可以在 DSH 的创造模式里发送这条指令。
 
@@ -65,16 +75,16 @@ dsh plugin --profile desktop add @starplume/dsh-chat-mode
 ## 卸载
 
 1. 打开「设置 → 聊天模式」，先点「关闭并清除登录」（如果存在已保存的登录）。**如果跳过这一步，登录信息会留在本机，卸载后无法再通过插件清除。**
-2. 在 DSH 对话里让 agent 执行 `plugin_manager` → `remove_bundle`，`target: @starplume/dsh-chat-mode`。
-3. 完全退出 DSH 后，检查 `C:\Users\<你的用户名>\.dsh\profiles\desktop\node_modules\@starplume\` 下是否还残留 `dsh-chat-mode` 目录链接。若残留，用 **cmd** 删除（**不要带 `/s`，不要用 `Remove-Item -Recurse`**）：
+2. 在 DSH 对话里让 agent 执行 `plugin_manager` → `remove_bundle`，`target: @kakbga/dsh-chat-mode`。
+3. 完全退出 DSH 后，检查 `C:\Users\<你的用户名>\.dsh\profiles\desktop\node_modules\@kakbga\` 下是否还残留 `dsh-chat-mode` 目录链接。若残留，用 **cmd** 删除（**不要带 `/s`，不要用 `Remove-Item -Recurse`**）：
 
    ```
-   cmd /c rmdir "C:\Users\<你的用户名>\.dsh\profiles\desktop\node_modules\@starplume\dsh-chat-mode"
+   cmd /c rmdir "C:\Users\<你的用户名>\.dsh\profiles\desktop\node_modules\@kakbga\dsh-chat-mode"
    ```
 
 4. 重新启动 DSH。
 
-> 注意：`remove_bundle` 不一定会自动删除指向仓库目录的 Junction，残留链接需要按上面第 3 步手动清理；清理前请先确认目标目录确实是 `node_modules\@starplume\dsh-chat-mode`。
+> 注意：`remove_bundle` 不一定会自动删除指向仓库目录的 Junction，残留链接需要按上面第 3 步手动清理；清理前请先确认目标目录确实是 `node_modules\@kakbga\dsh-chat-mode`。如果还装着旧的上游发布版，把命令里的 `@kakbga` 换成 `@starplume` 再做一次。
 
 ## 隐私说明
 
@@ -105,7 +115,7 @@ dsh plugin --profile desktop add @starplume/dsh-chat-mode
 
 ## 开发与发布自查
 
-GitHub 源码与 npm 分发统一使用 `@starplume/dsh-chat-mode`，清单包名、bundle 引用和客户端模块 id 保持一致，供市场自动关联。运行 `npm run pack:npm` 会在系统临时目录生成 `.tgz`，并添加 npm 发布元数据；脚本只打包，不自动发布。仓库保留 `private: true` 防止直接发布开发目录，打包副本会移除它。
+GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名、bundle 引用和客户端模块 id 保持一致。运行 `npm run pack:npm` 会在系统临时目录生成 `.tgz`，并添加 npm 发布元数据；脚本只打包，不自动发布。仓库保留 `private: true` 防止直接发布开发目录，打包副本会移除它。维护者登录 npm 后，可用 `npm publish <打包脚本输出的 .tgz> --access public --registry https://registry.npmjs.org/` 发布。
 
 仓库自带一个 secret 扫描脚本，供本地自查和 GitHub Actions 使用。它**不包含在 npm 打包产物里**（`scripts/` 与 `.github/` 不在 `package.json` 的 `files` 列表）；但如果通过 `git clone` 安装，这两个目录仍会随仓库下载到本机，只是插件运行时不会用到它们。
 
