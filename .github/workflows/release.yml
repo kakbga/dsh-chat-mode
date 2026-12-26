@@ -173,6 +173,30 @@ jobs:
           echo "使用 npm Trusted Publishing（OIDC）发布 ${TARBALL}"
           npm publish "${TARBALL}" --access public --tag latest --registry=https://registry.npmjs.org/
 
+      - name: 等待 npm 确认新版本已上架
+        # npm publish 成功只代表进入处理中；必须等官方源可查询后再让下一个同 tag 的运行判断“已发布”。
+        if: steps.npm_version.outputs.already_published != 'true'
+        env:
+          INTEGRITY: ${{ steps.pack.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          spec="$(node -p "require('./package.json').name + '@' + require('./package.json').version")"
+          for attempt in $(seq 1 60); do
+            actual="$(npm view "$spec" dist.integrity --registry=https://registry.npmjs.org/ --loglevel=error --prefer-online 2>/dev/null || true)"
+            if [ "$actual" = "$INTEGRITY" ]; then
+              echo "npm 已可查询 ${spec}（第 ${attempt} 次检查）"
+              exit 0
+            fi
+            if [ -n "$actual" ] && [ "$actual" != "$INTEGRITY" ]; then
+              echo "::error::npm 上 ${spec} 的 integrity 与本次发布不一致。"
+              exit 1
+            fi
+            echo "npm 仍在处理 ${spec}（检查 ${attempt}/60），5 秒后重试…"
+            sleep 5
+          done
+          echo "::error::npm publish 已返回成功，但 5 分钟内无法在官方源确认 ${spec}；请检查 npm 页面和运行日志。"
+          exit 1
+
       - name: 创建 GitHub Release（npm 发布成功后）
         env:
           GH_TOKEN: ${{ github.token }}
