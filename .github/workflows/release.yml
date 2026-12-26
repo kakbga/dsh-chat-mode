@@ -1,6 +1,8 @@
-# 自动发布流程：
-#   secret-scan → 校验 tag / 版本 → 打包 → npm Trusted Publishing（OIDC）→ GitHub Release
+# 自动发布流程（两种触发方式任选其一）：
+#   1. 推送 v* tag：secret-scan → 校验版本 → 打包 → npm Trusted Publishing（OIDC）→ GitHub Release
+#   2. 在 GitHub 网页发布正式 Release：同样执行上述流程；Release 已存在时最后一步自动跳过
 # npm 发布使用 GitHub Actions 的短时 OIDC 凭据，不读取 NPM_TOKEN，也不需要人工输入 2FA。
+# 仅允许正式版本（v1.2.3 形式）；预发布版本不会触发 npm 发布。
 #
 # 首次启用前，维护者需要在 npmjs.com → @kakbga/dsh-chat-mode → Settings → Trusted publishing
 # 添加一次 GitHub Actions 信任配置：
@@ -20,6 +22,13 @@ on:
   push:
     tags:
       - 'v*'
+  release:
+    types: [published]
+
+# 同一个 tag 的 push 与 release 触发排队执行，避免偶发并发重复发布。
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 # 默认只读；仅真正发布 npm 的 job 额外申请 id-token，仅创建 Release 时申请 contents: write。
 permissions:
@@ -55,17 +64,39 @@ jobs:
       contents: write # 创建 GitHub Release
       id-token: write # 让 npm CLI 用 GitHub OIDC 换取短时发布凭据
     steps:
-      - name: 仅接受 tag 触发
+      - name: 解析并校验发布 tag
+        id: release_tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            echo "::error::请从 tag 上运行（当前 ref: ${GITHUB_REF}）"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$RELEASE_EVENT_TAG"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::当前只发布正式版本，tag 必须形如 v1.2.3（当前: ${tag:-空}）"
             exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "发布 tag：$tag；触发事件：$EVENT_NAME"
 
-      - name: Checkout
+      - name: Checkout（发布 tag 指向的提交）
         uses: actions/checkout@v6
         with:
+          ref: ${{ steps.release_tag.outputs.tag }}
           fetch-depth: 0
+
+      - name: 校验发布提交来自 main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::tag 指向的提交不在 main 历史中，拒绝发布。"
+            exit 1
+          fi
 
       - name: Setup Node（Trusted Publishing 需要 Node ≥ 22.14、npm ≥ 11.5.1）
         uses: actions/setup-node@v6
@@ -75,11 +106,13 @@ jobs:
           package-manager-cache: false
 
       - name: 校验 tag 与 package.json 版本一致
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           version="$(node -p "require('./package.json').version")"
           if [ "$tag" != "$version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 与 package.json 的 version ${version} 不一致"
+            echo "::error::tag ${RELEASE_TAG} 与 package.json 的 version ${version} 不一致"
             exit 1
           fi
           echo "Node $(node --version)，npm $(npm --version)"
@@ -143,14 +176,11 @@ jobs:
       - name: 创建 GitHub Release（npm 发布成功后）
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           set -euo pipefail
-          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "GitHub Release ${GITHUB_REF_NAME} 已存在，跳过创建。"
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "GitHub Release ${RELEASE_TAG} 已存在（例如网页发布触发），跳过创建。"
             exit 0
           fi
-          release_flags=()
-          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
-            release_flags+=(--prerelease)
-          fi
-          gh release create "${GITHUB_REF_NAME}" --generate-notes --verify-tag "${release_flags[@]}"
+          gh release create "${RELEASE_TAG}" --generate-notes --verify-tag

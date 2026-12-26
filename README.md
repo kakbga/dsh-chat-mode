@@ -107,13 +107,13 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 ### 自动发布到 npm
 
-推送 `v*` tag 后，`.github/workflows/release.yml` 会：
+当前只发布正式版本（`1.2.3` 这种不带 `-` 的版本号）。发布前，`.github/workflows/release.yml` 会：
 
 1. 先跑完整的 secret 扫描；
-2. 校验 tag（去掉开头的 `v`）与 `package.json` 的 `version` 完全一致；
+2. 校验 tag（去掉开头的 `v`）与 `package.json` 的 `version` 完全一致，并确认 tag 指向的提交在 `main` 历史中；非正式版本会被拒绝；
 3. 用 `npm run pack:npm` 生成待发布的 `.tgz`，并检查 npm 上是否已有同版本：内容一致才跳过发布（便于安全重跑），`dist.integrity` 不一致则直接报错，绝不覆盖已发布版本；
 4. 用 **npm Trusted Publishing（OIDC）** 直接把 `.tgz` 发布到 npm 官方源，`latest` 指向新版本；npm 会自动生成 provenance；
-5. npm 发布成功后，才创建 GitHub Release（版本号带 `-` 的自动标为 prerelease）。
+5. 如果 GitHub Release 还不存在，在 npm 发布成功后创建正式 Release；如果 Release 已存在（例如从网页发布触发），则跳过创建。
 
 发布任务使用 GitHub Actions 的短时 OIDC 凭据，不保存或读取 `NPM_TOKEN`，发布时也不需要人工输入 2FA。工作流使用 Node 24（npm Trusted Publishing 要求 Node ≥ 22.14、npm ≥ 11.5.1）。
 
@@ -129,14 +129,25 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 注意：npm 新建的信任配置默认只允许 `npm stage publish`；如果没有另外勾选 **Allow npm publish**，自动发布会被 npm 拒绝。信任配置需要在创建后 2 天内完成首次成功发布，否则会过期，过期后得删除重建。发布使用 GitHub 托管的 runner；`package.json` 的 `repository.url` 必须保持指向本仓库，改名或转移仓库后要同步更新并重新配置。
 
-之后发新版只需：修改 `package.json` 的 `version` 和 `CHANGELOG.md` → 提交并推送到 main → 创建并推送匹配的 tag，例如：
+工作流有两种等价的触发方式，任选其一。
+
+**方式一：在 GitHub 网页发布**（不需要命令行）：
+
+1. 先在 GitHub 网页修改 `package.json` 的 `version` 和 `CHANGELOG.md`，提交到 `main`。
+2. 打开仓库的 **Releases → Draft a new release**。
+3. 在 **Choose a tag** 输入新 tag，例如 `v1.0.0`，选择 **Create new tag: v1.0.0 on publish**；Target 选 `main`。这个 tag 会指向当前 main 的最新提交，所以必须先完成第 1 步。
+4. 确认 **Set as a pre-release** 不勾选，然后点 **Publish release**。
+
+发布 Release 会触发工作流。注意：如果后续 npm 发布失败，这个已经公开的 GitHub Release 不会自动撤回；修正问题后重跑工作流，成功后才会有对应的 npm 版本。
+
+**方式二：推送 tag**。修改并提交版本后执行：
 
 ```powershell
-git tag -a v0.1.0-beta.3 -m "v0.1.0-beta.3"
-git push origin v0.1.0-beta.3
+git tag -a v1.0.0 -m "v1.0.0"
+git push origin v1.0.0
 ```
 
-不需要再手动执行 `npm publish` 或输入 2FA。工作流只由 `v*` tag 推送触发；需要在 Actions 页面重跑失败的任务时，可以直接使用 Re-run jobs。
+工作流会完成 npm 发布并创建 GitHub Release。两种方式都不需要手动执行 `npm publish` 或输入 2FA；需要在 Actions 页面重跑失败的任务时，可以直接使用 Re-run jobs。
 
 仓库自带一个 secret 扫描脚本，供本地自查和 GitHub Actions 使用。它**不包含在 npm 打包产物里**（`scripts/` 与 `.github/` 不在 `package.json` 的 `files` 列表）；但如果通过 `git clone` 安装，这两个目录仍会随仓库下载到本机，只是插件运行时不会用到它们。
 
