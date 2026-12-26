@@ -177,6 +177,8 @@ node scripts/scan-secrets.mjs --staged
 
 提交 issue 时请不要粘贴 token、cookie，或带有账号信息的完整截图。
 
-## 许可证
+## 来源与许可
 
-MIT，详见 [LICENSE](LICENSE)。
+本仓库基于 [Starp1ume/dsh-chat-mode](https://github.com/Starp1ume/dsh-chat-mode) 修改而来：原项目版权归 Starp1ume 所有，个人维护版的修改与维护由 kakbga 完成。当前 npm 包名为 `@kakbga/dsh-chat-mode`，与上游使用不同的包名。
+
+代码以 **MIT License** 发布，可自由使用、修改和分发，但须保留原作者与维护者的版权及许可声明。完整条款见 [LICENSE](LICENSE)。
