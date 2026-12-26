@@ -4,7 +4,7 @@
 
 > **非官方说明**：本项目是个人开发的第三方插件，与 DeepSeek 官方无关。
 > 使用本插件前请自行确认符合 DeepSeek 的服务条款；因使用本插件产生的账号或数据风险由使用者自行承担。
-> **测试范围**：Windows + **DSH 0.2.1-rc.5** 已验证插件加载、模式切换与已有登录恢复；新增自动保存通过 13 项假凭据回归。首次手动登录后的自动保存尚未真人重新登录验收，其他系统未经验证。
+> **测试范围**：Windows + **DSH 0.3.0-rc.5** 已验证 1.0.0 的加载、模式切换、链接打开和登录恢复；62 项自动回归通过。其他系统或版本未验证。
 
 ## 界面预览
 
@@ -20,7 +20,7 @@
 
 ## 功能
 
-- **聊天 / 工作模式切换**：Windows 下切换条跟随「编辑」菜单，macOS 下排在会话标题前，两种模式下都可见；默认启动在聊天模式。聊天模式下，插件会用一条受控样式隐藏左上角与侧栏开关相关的标题栏按钮（聊天层覆盖了整个侧栏，点它们没有效果）：侧栏展开时隐藏「收起侧边栏」，侧栏收起时隐藏「打开侧边栏」以及标题栏里只在该状态出现的「新建会话」图标；请使用网页自带的侧边栏按钮。
+- **聊天 / 工作模式切换**：Windows 下切换条跟随「编辑」菜单，macOS 下排在会话标题前，两种模式下都可见；默认启动在聊天模式，开启「记住上次使用的模式」后以上次退出时的模式为准。聊天模式下，插件会用一条受控样式隐藏左上角与侧栏开关相关的标题栏按钮（聊天层覆盖了整个侧栏，点它们没有效果）：侧栏展开时隐藏「收起侧边栏」，侧栏收起时隐藏「打开侧边栏」以及标题栏里只在该状态出现的「新建会话」图标；请使用网页自带的侧边栏按钮。
 - **切换过渡**：在「聊天」和「工作」之间切换时采用横向的「潮汐」动效：进入聊天时，聊天层带着一线主题色浪光从右侧漫入，工作主区轻轻向左退让；返回工作时两者一起向右退潮。macOS 的标题栏与切换条同处会话列，因此该平台只让会话正文退隐，会话标题与切换条保持原位、不减淡，避免与 DSH 左上角原生控件重叠；Windows 下仍由整个工作主区退让。原生菜单与切换条同步沿水平方向滑动，DSH 左上角的侧栏开关会下沉淡出、返回时再上浮归位。切换条的选中指示是一整枚纯色胶囊（默认沿用主题强调蓝，也可换成其他预设），会滑到另一侧并带轻微水波回弹，文字颜色随滑动柔和切换。「带入工作」按钮常驻 DOM：进入聊天时从切换条右侧展开并淡入，返回工作时收拢淡出，不在顶栏留下空位。聊天层仍常驻保活 webview；系统启用「减少动态效果」时直接切换，不播放过渡。
 - **设置页与诊断入口**：「聊天模式」设置页页首是滑块配色卡片：左边是调色盘图标与当前颜色，右边是蓝、红、橙、绿、紫、粉、白、黑八种常用纯色色板。默认蓝色与原有外观一致；点击其他色块后，「聊天 / 工作」的选中胶囊、光晕与边界立即生效并保存，白色配深色文字、黑色配白色文字以保持清晰。其余设置按卡片整理为「启动偏好 / 网页入口 / 带入工作 / 登录恢复 / 诊断与排障」。标题栏不再显示诊断按钮；需要排查问题时进入「设置 → 聊天模式」，在最底部打开诊断面板，面板内也可用「关闭」直接收起。较长的规则、隐私与安全说明默认折叠。
 - **聊天模式不消耗 token**：聊天模式内嵌 DSH 桌面端自带的 Electron webview，加载 DeepSeek 官方网页版由你在页面里自行登录使用。DSH 不会为聊天模式调用 API、不触发 Agent 循环、不产生 token 消耗。
@@ -36,7 +36,7 @@
 dsh plugin --profile desktop add @kakbga/dsh-chat-mode
 ```
 
-如果 npm 上还没有对应版本，或需要直接改代码，请使用下面的本地源码安装方式。
+需要直接改代码时，可使用下面的本地源码安装方式。
 
 ### 本地源码安装
 
@@ -97,8 +97,9 @@ dsh plugin --profile desktop add @kakbga/dsh-chat-mode
 - **标题栏位置**：macOS 使用 DSH 的 `conversation.header.leading` 插槽，在标题前为切换条留位。没有会话标题栏的页面使用浮动切换条。Windows 按菜单右边界定位，只有测量失败时才回退到 154px。聊天层从顶部 34px 开始。macOS 的潮汐退隐只作用于 DSH 会话正文节点 `[data-conversation-content]`（不含标题栏）；如果 DSH 改版去掉该标识，macOS 上只是不播放正文退隐，标题与切换条仍保持原位。
 - **标题栏侧栏按钮的隐藏依赖 DSH 的按钮标识**：聊天模式下，插件通过一条受控样式隐藏这些按钮（在 `<html>` 上设置 `data-chat-mode-hide-toggle="1"` 并注入一条只作用于它们的 `<style>`）：侧栏展开时的「收起侧边栏 / Collapse sidebar」、侧栏收起时的「打开侧边栏 / Open sidebar」，以及收起状态下才出现在标题栏的「新建会话 / New session」图标（用 `[data-sidebar-collapsed="true"]` 限定，避免误隐藏展开态侧栏里的同名按钮）。DSH 改版后按钮文案或属性可能变化，**失效时表现为按钮重新显示**（不影响其它功能，也不会误隐藏其它元素）。如需关闭该行为，把 `client.js` 里的 `HIDE_DSH_SIDEBAR_BUTTON` 设为 `false`，完全退出重启生效。
 - **Windows 聊天模式下会把标题栏菜单左移**：为消除被隐藏按钮左侧的空白，受控样式把 DSH 的菜单左偏移变量 `--dsh-windows-menu-start` 覆盖为 12px（只在聊天模式、`html[data-chat-mode-hide-toggle="1"]` 期间生效；撤销属性后自动恢复 DSH 原值：展开 48px、收起 84px）。切换条仍按「菜单右边界 + 8px」动态测量，并监听 `<html>` 属性变化重新测量，因此两者一起移动、不会重叠。该方案依赖 DSH 的菜单变量与 preload 菜单宿主，DSH 改版后可能失效——**失效时通常表现为左侧空白重新出现**（菜单回到原位），不会造成控件重叠或点击异常。
-- **平台与版本**：当前版已在 Windows + DSH 0.2.1-rc.5 验证基础加载、模式切换和已有登录恢复；首次手动登录后的自动保存目前通过假凭据回归，尚未真人重新登录验收。DSH 升级后（尤其是桌面端 webview 租约接口变化时）仍需重新验证。
+- **平台与版本**：当前版只在 Windows + DSH 0.3.0-rc.5 验证；其他平台或 DSH 版本未验证。升级 DSH 后（尤其是桌面端 webview 租约接口变化时）需要重新确认。
 - **记住登录有边界**：只恢复 `userToken` 一项；如果 token 过期或站点改版，仍需重新登录。在网页里主动退出登录后，插件会清除已保存的登录副本（该检测依赖页面跳转，未必每次都能识别；如果退出后仍被自动登录，请到设置里点「关闭并清除登录」）。恢复时登录页会闪一下再进入已登录状态；恢复失败会自动清除已保存副本并停留在登录页，不会报错。
+- **「使用环境异常」提示**：这是 DeepSeek 官方网页按当前嵌入环境给出的风险提示，不是插件报错。插件不会绕过或屏蔽它；登录恢复后每次启动也可能再次看到，点 `×` 关闭即可。是否继续登录请自行判断。
 - **聊天网页外链由系统默认浏览器打开**：只接管 `target="_blank"` 或 `window.open` 的 http(s) 链接（DSH 主进程 `dshDesktop.browser.onOpenRequested` 桥）；网页内同窗口跳转仍发生在聊天层里。依赖 DSH 桌面端的租约桥；如果 DSH 版本缺少 `onOpenRequested`，诊断面板会显示「DSH 未提供外链桥 onOpenRequested」，链接仍打不开。
 
 ## 开发与发布自查
@@ -129,7 +130,7 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 注意：npm 新建的信任配置默认只允许 `npm stage publish`；如果没有另外勾选 **Allow npm publish**，自动发布会被 npm 拒绝。信任配置需要在创建后 2 天内完成首次成功发布，否则会过期，过期后得删除重建。发布使用 GitHub 托管的 runner；`package.json` 的 `repository.url` 必须保持指向本仓库，改名或转移仓库后要同步更新并重新配置。
 
-工作流只由 **GitHub 网页发布正式 Release** 触发（`release.published`），不需要命令行，也不会因为推送 tag 而重复运行：
+工作流只由 **GitHub 网页发布正式 Release** 触发（`release.published`），不需要命令行；单独推送 tag 不会触发。
 
 1. 先在 GitHub 网页修改 `package.json` 的 `version` 和 `CHANGELOG.md`，提交到 `main`。
 2. 打开仓库的 **Releases → Draft a new release**。
@@ -144,11 +145,13 @@ GitHub 源码与 npm 分发统一使用 `@kakbga/dsh-chat-mode`，清单包名�
 
 ```powershell
 node scripts/test-login.mjs              # 登录自动保存 / 恢复回归，只使用内存假凭据
-node scripts/test-link-open.mjs          # 聊天网页新窗口链接 → DSH 外链桥 → 系统默认浏览器
+node scripts/test-link-open.mjs          # 新窗口链接 → DSH 外链桥 → 系统默认浏览器
 node scripts/test-bring-cancel.mjs       # 「带入工作」取消与迟到异步结果回归
-node scripts/test-secret-scan.mjs        # secret 历史扫描的 ++ 新增行与合并提交回归
-node scripts/test-mode-color.mjs         # 滑块默认蓝、纯色切换、文字对比与偏好持久化回归
-node scripts/test-slider-color-ui.mjs    # 设置页首配色卡片布局与点击即时生效回归
+node scripts/test-mode-color.mjs         # 滑块默认蓝、纯色切换、文字对比与偏好持久化
+node scripts/test-mode-transition.mjs    # 模式切换动效、减少动态效果与布局回归
+node scripts/test-settings-ui.mjs        # 设置页卡片分组与诊断入口
+node scripts/test-slider-color-ui.mjs    # 配色卡片布局与点击即时生效
+node scripts/test-secret-scan.mjs        # secret 历史扫描的 ++ 新增行与合并提交
 node scripts/scan-secrets.mjs            # 默认：扫描 git 跟踪文件在工作区里的内容
 node scripts/scan-secrets.mjs --staged   # 提交前：只扫描暂存区（最接近下一次提交的内容）
 node scripts/scan-secrets.mjs --history  # 全部历史：新增行 + 曾出现过的危险文件名
@@ -163,9 +166,9 @@ node scripts/scan-secrets.mjs --staged
 
 ### CI 能保证什么、不能保证什么
 
-- **PR 合入 main 之前**：把 `secret-scan` 设为必需状态检查（仓库 **Settings → Rules → Rulesets**，对 main 启用 “Require status checks to pass”，并把 `secret-scan` 加进去），扫描失败时 PR 无法合并。注意：仓库 owner 需要在 GitHub 上完成这一配置，工作流文件本身无法强制它生效。
-- **打 tag 之后**：`release` 工作流（`.github/workflows/release.yml`）会先跑同一套扫描，扫描失败就不会发布 npm 包，也不会创建 GitHub Release；它还会校验 tag 与 `package.json` 版本一致，并核对 npm 上的同版本内容，拒绝覆盖已发布版本。
-- **不能保证**：`git push` 或 tag 推送本身无法被工作流阻止或撤销——push 事件是在内容已经上传之后才触发的。如果推送后扫描才失败，需要删除 tag / 回退提交，并**轮换可能已泄露的凭证**。
+- **PR 合入 main 之前**：把 `secret-scan` 设为必需状态检查（仓库 **Settings → Rules → Rulesets**，对 main 启用 “Require status checks to pass”，并把 `secret-scan` 加进去），扫描失败时 PR 无法合并。这一步需要仓库 owner 在 GitHub 设置里配置。
+- **网页发布正式 Release 后**：`release` 工作流会先跑同一套扫描；失败就停止，不会发布 npm。它还会校验 tag 与 `package.json` 版本一致、提交来自 `main`，并核对 npm 同版本内容，拒绝覆盖已发布版本。网页 Release 不会自动撤回。
+- **不能保证**：工作流不能阻止或撤销已经发生的 push，也不会自动修复已公开的 Release；发现凭证泄露应立即回退并轮换。
 
 工作流里用 `fetch-depth: 0` 拉完整历史，否则 `--history` 看不到旧提交。
 
@@ -173,7 +176,7 @@ node scripts/scan-secrets.mjs --staged
 
 遇到问题时，请提供：
 
-- DSH 版本（如 `0.2.1-rc.3`）
+- DSH 版本（如 `0.3.0-rc.5`）
 - Windows 版本（如 `Windows 11 23H2`）
 - 屏幕分辨率与缩放比例（如 `2560×1440 @ 150%`）
 - 问题描述与复现步骤
