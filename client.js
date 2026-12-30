@@ -2702,7 +2702,7 @@ window.__ModuleLoader__.load({
           'div',
           { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
           button('取消', closeBringDialog),
-          button(state.bring.busy ? '正在填入…' : '确认带入（不发送）', submitBring, { active: true }),
+          button(state.bring.busy ? '正在填入…' : '确认带入（不发送）', submitBring),
         ),
       );
     }

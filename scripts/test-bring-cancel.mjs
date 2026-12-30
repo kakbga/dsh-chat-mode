@@ -9,7 +9,7 @@ const marker = "return { inject: ['slots'], apply };";
 assert.equal(source.split(marker).length, 2);
 const instrumented = source.replace(
   marker,
-  'return { state, prefs, button, ACCENT_COLOR, openBringDialog, closeBringDialog, submitBring, readClipboardIntoDialog, setComposerBridge: (value) => { composerBridge = value; } };',
+  'return { state, prefs, button, ACCENT_COLOR, BringDialog, openBringDialog, closeBringDialog, submitBring, readClipboardIntoDialog, setComposerBridge: (value) => { composerBridge = value; } };',
 );
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -135,11 +135,35 @@ test('关闭并重新打开对话框后，旧的剪贴板读取结果会被丢�
   assert.equal(s.api.state.bring.text, '');
 });
 
-test('确认带入这类主按钮使用强调色底和白色文字，深色主题下不会白底白字', () => {
+test('强调色主按钮使用白色文字，深色主题下不会白底白字', () => {
   const s = setup();
-  const primary = s.api.button('确认带入（不发送）', () => {}, { active: true });
+  const primary = s.api.button('重试', () => {}, { active: true });
   assert.equal(primary.props.style.background, s.api.ACCENT_COLOR);
   assert.equal(primary.props.style.color, '#fff');
   const normal = s.api.button('取消', () => {});
   assert.equal(normal.props.style.background, 'transparent');
+});
+
+test('确认带入按钮与取消按钮使用同样的普通按钮样式', () => {
+  const s = setup();
+  s.api.openBringDialog('');
+  const buttons = [];
+  const walk = node => {
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'button') buttons.push(node);
+    if (node.children) walk(node.children);
+  };
+  walk(s.api.BringDialog());
+  const cancel = buttons.find(node => node.children.includes('取消'));
+  const confirm = buttons.find(node => node.children.some(text => String(text).startsWith('确认带入')));
+  assert.ok(cancel);
+  assert.ok(confirm);
+  assert.equal(confirm.props.style.background, cancel.props.style.background);
+  assert.equal(confirm.props.style.color, cancel.props.style.color);
+  assert.equal(confirm.props.style.border, cancel.props.style.border);
+  assert.equal(confirm.props.style.background, 'transparent');
 });
