@@ -1729,7 +1729,7 @@ window.__ModuleLoader__.load({
             background: active
               ? warn
                 ? 'var(--dsw-alias-state-warning-strong, #d97706)'
-                : 'var(--dsw-alias-brand-primary, #4d6bfe)'
+                : ACCENT_COLOR
               : 'transparent',
             color: active ? '#fff' : LABEL_COLOR,
             whiteSpace: 'nowrap',

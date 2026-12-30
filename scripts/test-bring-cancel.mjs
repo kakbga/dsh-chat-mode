@@ -9,7 +9,7 @@ const marker = "return { inject: ['slots'], apply };";
 assert.equal(source.split(marker).length, 2);
 const instrumented = source.replace(
   marker,
-  'return { state, prefs, openBringDialog, closeBringDialog, submitBring, readClipboardIntoDialog, setComposerBridge: (value) => { composerBridge = value; } };',
+  'return { state, prefs, button, ACCENT_COLOR, openBringDialog, closeBringDialog, submitBring, readClipboardIntoDialog, setComposerBridge: (value) => { composerBridge = value; } };',
 );
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -21,7 +21,7 @@ function setup() {
   let pendingClipboard = null;
   const inserted = [];
   const React = {
-    createElement: () => null,
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState: value => [value, () => {}],
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
   };
@@ -133,4 +133,13 @@ test('关闭并重新打开对话框后，旧的剪贴板读取结果会被丢�
   finish('OLD CLIPBOARD TEXT');
   await flush();
   assert.equal(s.api.state.bring.text, '');
+});
+
+test('确认带入这类主按钮使用强调色底和白色文字，深色主题下不会白底白字', () => {
+  const s = setup();
+  const primary = s.api.button('确认带入（不发送）', () => {}, { active: true });
+  assert.equal(primary.props.style.background, s.api.ACCENT_COLOR);
+  assert.equal(primary.props.style.color, '#fff');
+  const normal = s.api.button('取消', () => {});
+  assert.equal(normal.props.style.background, 'transparent');
 });
